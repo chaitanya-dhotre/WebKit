@@ -897,6 +897,10 @@ static void webkitWebViewBaseDispose(GObject* gobject)
         webView->priv->pointerLockManager = nullptr;
     }
     webView->priv->inputMethodFilter.setContext(nullptr);
+    // Cancelling an unfinished swipe needs the view and the page. Do it here explicitly, because the
+    // controller keeps itself alive while it waits for the page of a completed swipe to load.
+    if (RefPtr controller = std::exchange(webView->priv->viewGestureController, nullptr))
+        controller->cancelSwipe();
     webView->priv->pageProxy->close();
     webView->priv->acceleratedBackingStore = nullptr;
 #if ENABLE(FULLSCREEN_API)

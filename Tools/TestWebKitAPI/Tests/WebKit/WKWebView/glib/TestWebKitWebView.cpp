@@ -26,6 +26,10 @@
 #include <wtf/glib/GRefPtr.h>
 #include <wtf/glib/GSpanExtras.h>
 
+#if PLATFORM(GTK)
+#include <WebKit/WKViewPrivate.h>
+#endif
+
 class IsPlayingAudioWebViewTest : public WebViewTest {
 public:
     MAKE_GLIB_TEST_FIXTURE(IsPlayingAudioWebViewTest);
@@ -1792,6 +1796,58 @@ static void testWebViewCloseAfterReparent(PresentationWebViewTest* test, gconstp
 
 #endif
 
+#if PLATFORM(GTK)
+enum class LiftFingers : bool { No, Yes };
+
+static void closeWebViewDuringBackSwipe(WebViewTest* test, LiftFingers liftFingers)
+{
+    auto webView = test->createWebView();
+    test->assertObjectIsDeletedWhenTestFinishes(G_OBJECT(webView.get()));
+    webkit_settings_set_enable_back_forward_navigation_gestures(webkit_web_view_get_settings(webView.get()), TRUE);
+
+#if USE(GTK4)
+    auto* window = gtk_window_new();
+    gtk_window_set_child(GTK_WINDOW(window), GTK_WIDGET(webView.get()));
+#else
+    auto* window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(webView.get()));
+    gtk_widget_show(GTK_WIDGET(webView.get()));
+#endif
+    gtk_window_set_default_size(GTK_WINDOW(window), 320, 192);
+    gtk_widget_show(window);
+
+    for (const char* path : { "/", "/?next" }) {
+        webkit_web_view_load_uri(webView.get(), gServer->getURIForPath(path).legacyCStringPointer());
+        test->waitUntilLoadFinished(webView.get());
+    }
+    g_assert_true(webkit_web_view_can_go_back(webView.get()));
+
+    auto view = reinterpret_cast<WKViewRef>(webView.get());
+    g_assert_true(WKViewBeginBackSwipeForTesting(view));
+    if (liftFingers == LiftFingers::Yes)
+        g_assert_true(WKViewCompleteBackSwipeForTesting(view));
+
+#if USE(GTK4)
+    gtk_window_destroy(GTK_WINDOW(window));
+#else
+    gtk_widget_destroy(window);
+#endif
+}
+
+static void testWebViewCloseDuringBackSwipe(WebViewTest* test, gconstpointer)
+{
+    closeWebViewDuringBackSwipe(test, LiftFingers::No);
+}
+
+static void testWebViewCloseDuringBackSwipeAnimation(WebViewTest* test, gconstpointer)
+{
+    closeWebViewDuringBackSwipe(test, LiftFingers::Yes);
+
+    // A completed swipe stops waiting for the page to load after 3 seconds.
+    test->wait(3.5);
+}
+#endif
+
 static void testWebViewSnapshot(SnapshotWebViewTest* test, gconstpointer)
 {
     test->loadHtml("<html><head><style>html { width: 200px; height: 100px; } ::-webkit-scrollbar { display: none; }</style></head><body><p>Whatever</p></body></html>", nullptr);
@@ -2927,6 +2983,8 @@ void beforeAll()
     WebViewTest::add("WebKitWebView", "background-color", testWebViewBackgroundColor);
     ThemeColorWebViewTest::add("WebKitWebView", "theme-color", testWebViewThemeColor);
 #if PLATFORM(GTK)
+    WebViewTest::add("WebKitWebView", "close-during-back-swipe", testWebViewCloseDuringBackSwipe);
+    WebViewTest::add("WebKitWebView", "close-during-back-swipe-animation", testWebViewCloseDuringBackSwipeAnimation);
     WebViewTest::add("WebKitWebView", "preferred-size", testWebViewPreferredSize);
 #if !USE(GTK4)
     WebViewTest::add("WebKitWebView", "offscreen-window", testWebViewOffscreenWindow);
